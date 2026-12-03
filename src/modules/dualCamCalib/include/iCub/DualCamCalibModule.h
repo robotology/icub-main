@@ -13,6 +13,7 @@
 // yarp
 #include <yarp/os/BufferedPort.h>
 #include <yarp/os/RFModule.h>
+#include <yarp/os/Stamp.h>
 #include <yarp/os/Time.h>
 #include <yarp/os/Log.h>
 #include <yarp/os/LogStream.h>
@@ -51,6 +52,7 @@ private:
     ICalibTool *    calibToolRight;
     double requested_fps;
     double time_lastOut;
+    yarp::os::Stamp leftFrameStamp, rightFrameStamp;
     
     yarp::sig::ImageOf<yarp::sig::PixelRgb> calibratedImgLeft;
     yarp::sig::ImageOf<yarp::sig::PixelRgb> calibratedImgRight;

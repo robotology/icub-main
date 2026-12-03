@@ -15,6 +15,12 @@ using namespace std;
 using namespace yarp::os;
 using namespace yarp::sig;
 
+static Stamp readFrameStamp(BufferedPort<ImageOf<PixelRgb>>& port)
+{
+    Stamp stamp;
+    return port.getEnvelope(stamp) ? stamp : Stamp{};
+}
+
 CamCalibModule::CamCalibModule()
 {
     calibToolLeft = NULL;
@@ -251,6 +257,12 @@ bool CamCalibModule::updateModule()
         rready=true;
     }
 
+    // Keep each input stamp alongside its cached frame, even when output is throttled.
+    if (lready || (dualImage_mode && rready))
+        leftFrameStamp = readFrameStamp(imageInLeft);
+    if (!dualImage_mode && rready)
+        rightFrameStamp = readFrameStamp(imageInRight);
+
     // Keep the last calibrated frame from each input: the cameras arrive independently.
     const int frameWidth = std::max(calibratedImgLeft.width(), calibratedImgRight.width());
     const int frameHeight = std::max(calibratedImgLeft.height(), calibratedImgRight.height());
@@ -288,6 +300,10 @@ bool CamCalibModule::updateModule()
     copyFrame(calibratedImgRight, align==ALIGN_WIDTH ? frameWidth : 0,
                                  align==ALIGN_HEIGHT ? frameHeight : 0);
 
+    // A composite has one envelope. For independent inputs use the newer stamped frame.
+    const bool useRightStamp = rightFrameStamp.isValid() &&
+                               (!leftFrameStamp.isValid() || rightFrameStamp.getTime() > leftFrameStamp.getTime());
+    imageOut.setEnvelope(useRightStamp ? rightFrameStamp : leftFrameStamp);
     imageOut.writeStrict();
     if (verboseExecTime) yDebug ("%f", now-time_lastOut);
     time_lastOut=now;
