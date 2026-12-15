@@ -672,7 +672,7 @@ public:
                 else for (map<int,Item>::iterator it=itemsMap.begin(); it!=itemsMap.end(); it++)
                 {
                     Bottle &item=bottle.addList();
-                    item.read(*it->second.prop);
+                    item.fromString((*it->second.prop).toString());
 
                     Bottle &idList=item.addList();
                     idList.addString(PROP_ID);
@@ -784,10 +784,10 @@ public:
                         prop.put(propName,pProp->find(propName));
                 }
 
-                response.read(prop);
+                response.fromString(prop.toString());
             }
             else
-                response.read(*pProp);
+                response.fromString((*pProp).toString());
 
             return true;
         }
