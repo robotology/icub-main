@@ -10,11 +10,21 @@ struct Vector { }
    yarp.includefile="yarp/sig/Vector.h"
 )
 
-struct Property { }
-(
-   yarp.name="yarp::os::Property"
-   yarp.includefile="yarp/os/Property.h"
-)
+struct D2KReply
+{
+   1: string status;
+   2: i32 total_points;
+   3: i32 remaining_points;
+   4: i32 calibrator_points;
+   5: i32 aligner_points;
+}
+
+struct D2KCalibReply
+{
+   1: double calibrator;
+   2: double aligner;
+   3: i32 outliers_removed;
+}
 
 /**
 * PointReq
@@ -196,10 +206,10 @@ service depth2kin_IDL
    /**
    * Ask the current calibrator to carry out the calibration.
    * @param rm_outliers if true outliers removal is performed.
-   * @return a property containing the output in terms of
+   * @return a struct containing the output in terms of
    * calibration errors for each subsystem: `calibrator`, `aligner`.
    */
-   Property calibrate(1:bool rm_outliers=true);
+   D2KCalibReply calibrate(1:bool rm_outliers=true);
 
    /**
    * Push the current calibrator in the list of experts.
@@ -355,11 +365,11 @@ service depth2kin_IDL
 
    /**
    * Return some progress about the ongoing exploration.
-   * @return a property that looks like
+   * @return a struct that looks like
    * (status [idle|ongoing]) (total_points <int>) (remaining_points <int>)
    * (calibrator_points <int>) (aligner_points <int>)
    */
-   Property getExplorationData();
+   D2KReply getExplorationData();
 
    /**
    * Clean up the internal list of explored points pairs.
