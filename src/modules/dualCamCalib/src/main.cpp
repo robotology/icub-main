@@ -17,7 +17,6 @@
 #include <iCub/FisheyeCalibTool.h>
 
 // OpenCV
-#include <opencv2/core/core_c.h>
 
 using namespace std;
 using namespace yarp::os;

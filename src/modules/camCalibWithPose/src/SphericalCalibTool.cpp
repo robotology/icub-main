@@ -7,18 +7,15 @@
  */
 
 #include <utility>
-#include <yarp/cv/Cv.h>
+#include <opencv2/imgproc.hpp>
 #include <iCub/SphericalCalibTool.h>
 #include <stdio.h>
 
 using namespace std;
 using namespace yarp::os;
 using namespace yarp::sig;
-using namespace yarp::cv;
 
 SphericalCalibTool::SphericalCalibTool(){
-    _mapX = NULL;
-    _mapY = NULL;
     _oldImgSize.width = -1;
     _oldImgSize.height = -1;
     _needInit = true;
@@ -33,12 +30,9 @@ bool SphericalCalibTool::open(Searchable &config){
 }
 
 bool SphericalCalibTool::close(){
-    if (_mapX != NULL)
-        cvReleaseImage(&_mapX);
-    _mapX = NULL;
-    if (_mapY != NULL)
-        cvReleaseImage(&_mapY);
-    _mapY = NULL;
+    _mapX.release();
+    _mapY.release();
+    _needInit = true;
     return true;
 }
 
@@ -93,15 +87,7 @@ bool SphericalCalibTool::configure (Searchable &config){
 }
 
 
-bool SphericalCalibTool::init(CvSize currImgSize, CvSize calibImgSize){
-
-     if (_mapX != NULL)
-        cvReleaseImage(&_mapX);
-    _mapX = NULL;
-    if (_mapY != NULL)
-        cvReleaseImage(&_mapY);
-    _mapY = NULL;
-
+bool SphericalCalibTool::init(cv::Size currImgSize, cv::Size calibImgSize){
     // Scale the intrinsics if required:
     // if current image size is not the same as the size for
     // which calibration parameters are specified we need to
@@ -122,8 +108,8 @@ bool SphericalCalibTool::init(CvSize currImgSize, CvSize calibImgSize){
         _cy_scaled = _cy;
     }
 
-    _mapX = cvCreateImage(currImgSize, IPL_DEPTH_32F, 1);
-    _mapY = cvCreateImage(currImgSize, IPL_DEPTH_32F, 1);
+    _mapX.create(currImgSize, CV_32FC1);
+    _mapY.create(currImgSize, CV_32FC1);
 
 
 
@@ -131,7 +117,7 @@ bool SphericalCalibTool::init(CvSize currImgSize, CvSize calibImgSize){
                        currImgSize.height, currImgSize.width,
                         _fx_scaled, _fy_scaled, _cx_scaled, _cy_scaled,
                         _k1, _k2, _p1, _p2,
-                        (float*)_mapX->imageData, (float*)_mapY->imageData))
+                        _mapX.ptr<float>(), _mapY.ptr<float>()))
         return false;
 
     _needInit = false;
@@ -140,21 +126,19 @@ bool SphericalCalibTool::init(CvSize currImgSize, CvSize calibImgSize){
 
 void SphericalCalibTool::apply(const ImageOf<PixelRgb> & in, ImageOf<PixelRgb> & out){
 
-    CvSize inSize = cvSize(in.width(),in.height());
+    const cv::Size inSize(in.width(), in.height());
+    if ((inSize != _oldImgSize || _needInit) && !init(inSize, _calibImgSize)) {
+        out = in;
+        return;
+    }
 
-    // check if reallocation required
-    if ( inSize.width  != _oldImgSize.width ||
-         inSize.height != _oldImgSize.height ||
-        _needInit)
-        init(inSize,_calibImgSize);
-
-    out.resize(inSize.width, inSize.height);
-
-    cv::Mat outMat=toCvMat(out);
-    cv::remap( toCvMat(const_cast<ImageOf<PixelRgb>&>(in)), outMat,
-               cv::cvarrToMat(_mapX), cv::cvarrToMat(_mapY),
-               cv::INTER_LINEAR );
-    out=fromCvMat<PixelRgb>(outMat);
+    cv::Mat input(inSize, CV_8UC3, in.getRawImage(), in.getRowSize());
+    if (&in == &out) {
+        input = input.clone();
+    }
+    out.resize(in.width(), in.height());
+    cv::Mat output(inSize, CV_8UC3, out.getRawImage(), out.getRowSize());
+    cv::remap(input, output, _mapX, _mapY, cv::INTER_LINEAR);
 
     // painting crosshair at calibration center
     if (_drawCenterCross){
@@ -162,7 +146,5 @@ void SphericalCalibTool::apply(const ImageOf<PixelRgb> & in, ImageOf<PixelRgb> &
         yarp::sig::draw::addCrossHair(out, pix, (int)_cx_scaled, (int)_cy_scaled, 10);
     }
 
-    // buffering old image size
-    _oldImgSize.width  = inSize.width;
-    _oldImgSize.height = inSize.height;
+    _oldImgSize = inSize;
 }
