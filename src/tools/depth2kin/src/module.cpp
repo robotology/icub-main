@@ -851,7 +851,7 @@ void CalibModule::doTest()
 
             arm="left";
             experts=&expertsL;
-            Property ret=calibrate(false);
+            D2KCalibReply ret=calibrate(false);
             pushCalibrator();
             yInfo("H\n%s",H.toString(5,5).c_str());
             yInfo("calibration output: %s",ret.toString().c_str());
@@ -1164,7 +1164,7 @@ bool CalibModule::load()
     }
 
     Property data; data.fromConfigFile(fileName);
-    Bottle b; b.read(data);
+    Bottle b; b.fromString(data.toString());
 
     lock_guard<mutex> lck(mtx);
     yInfo("loading experts from file: %s",fileName.c_str());
@@ -1407,27 +1407,27 @@ string CalibModule::getCalibrationType()
 
 
 /************************************************************************/
-Property CalibModule::calibrate(const bool rm_outliers)
+D2KCalibReply CalibModule::calibrate(const bool rm_outliers)
 {
     lock_guard<mutex> lck(mtx);
     double error;
     Matrix H;
-    Property reply;
+    D2KCalibReply reply;
 
     if (exp_depth2kin)
     {
         if (rm_outliers)
-            reply.put("outliers_removed",removeOutliers());
+            reply.outliers_removed=removeOutliers();
 
         calibrator->calibrate(error);
-        reply.put("calibrator",error);
+        reply.calibrator=error;
         calibrated=true;
     }
 
     if (exp_aligneyes)
     {
         aligner.calibrate(H,error);
-        reply.put("aligner",error);
+        reply.aligner=error;
 
         Matrix HL,HR;
         if (getGazeParams("left","extrinsics",HL) && getGazeParams("right","extrinsics",HR))
@@ -1717,16 +1717,16 @@ bool CalibModule::setExplorationSpaceDelta(const double dcx, const double dcy,
 
 
 /************************************************************************/
-Property CalibModule::getExplorationData()
+D2KReply CalibModule::getExplorationData()
 {
     lock_guard<mutex> lck(mtx);
-    Property reply;
+    D2KReply reply;
 
-    reply.put("status",(motorExplorationState==motorExplorationStateIdle?"idle":"ongoing"));
-    reply.put("total_points",(int)targets.size());
-    reply.put("remaining_points",(int)targetsConsumed.size());
-    reply.put("calibrator_points",(int)calibrator->getNumPoints());
-    reply.put("aligner_points",(int)aligner.getNumPoints());
+    reply.status=(motorExplorationState==motorExplorationStateIdle?"idle":"ongoing");
+    reply.total_points=(int)targets.size();
+    reply.remaining_points=(int)targetsConsumed.size();
+    reply.calibrator_points=(int)calibrator->getNumPoints();
+    reply.aligner_points=(int)aligner.getNumPoints();
 
     return reply;
 }

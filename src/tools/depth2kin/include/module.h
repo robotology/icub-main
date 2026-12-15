@@ -168,7 +168,7 @@ public:
     string getArm();
     bool setCalibrationType(const string &type, const string &extrapolation);
     string getCalibrationType();
-    Property calibrate(const bool rm_outliers);
+    D2KCalibReply calibrate(const bool rm_outliers);
     bool pushCalibrator();
     bool setTouchWithExperts(const string &sw);
     string getTouchWithExperts();
@@ -189,7 +189,7 @@ public:
                              const double a, const double b);
     bool setExplorationSpaceDelta(const double dcx, const double dcy, const double dcz,
                                   const double da, const double db);
-    Property getExplorationData();
+    D2KReply getExplorationData();
     bool clearExplorationData();
     bool posture(const string &type);
     bool calibrateDepth();
