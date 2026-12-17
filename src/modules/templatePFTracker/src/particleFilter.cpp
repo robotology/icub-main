@@ -46,19 +46,11 @@ int particle_cmp( const void* p1, const void* p2 )
 PARTICLEThread::~PARTICLEThread() 
 {
     cout << "deleting dynamic objects" << endl;
-    if(regions!=NULL)
-        free_regions ( regions, num_objects );
-
     gsl_rng_free ( rng );
     free_histos ( ref_histos, num_objects);  
     if(particles != NULL)
         free ( particles);
 
-    if (temp)
-    {
-        cout << "releasing temp" << endl;        
-        cvReleaseImage(&temp);
-    }
     cout << "finished particle thread" << endl;
 }
 /**********************************************************/
@@ -66,7 +58,6 @@ PARTICLEThread::PARTICLEThread()
 {
     firstFrame = true;
     num_objects = 0;
-    regions = (CvRect **) malloc(sizeof(CvRect*));
     num_particles = PARTICLES;    /* number of particles */
     rng = gsl_rng_alloc( gsl_rng_mt19937 );
     gsl_rng_set( rng, (unsigned long)time(NULL) );
@@ -77,7 +68,6 @@ PARTICLEThread::PARTICLEThread()
     getImage = false;
     particles = NULL;
     new_particles = NULL;
-    temp = NULL;
     ref_histos = NULL;
     tpl = NULL;
     total = 0;
@@ -133,25 +123,18 @@ void PARTICLEThread::run()
                 imageIn.getEnvelope(targetTemp);
             }
  
-            frame = cvCreateImage(cvSize(width,height),IPL_DEPTH_8U, 3 );           
-            cv::cvtColor(toCvMat(*iCubImage), cv::cvarrToMat(frame), cv::COLOR_RGB2BGR);
-            frame_blob = cvCreateImage(cvSize(width,height),IPL_DEPTH_8U, 1 );
+            cv::cvtColor(toCvMat(*iCubImage), frame, cv::COLOR_RGB2BGR);
+            frame_blob.create(height, width, CV_8UC1);
+            frame_blob.setTo(0);
 
             if ( tpl != NULL )
             {
                 cv::Mat tplMat=toCvMat(*tpl);
                 tpl_width  = tpl->width();
                 tpl_height = tpl->height();
-                res_width  = width - tpl_width + 1;
-                res_height = height - tpl_height + 1;
-                cvReleaseImage(&temp);
-                temp = cvCreateImage(cvSize(tplMat.size().width,tplMat.size().height),tplMat.depth(),tplMat.channels() );
-                cv::cvtColor(tplMat, cv::cvarrToMat(temp), cv::COLOR_RGB2BGR);
+                cv::cvtColor(tplMat, temp, cv::COLOR_RGB2BGR);
                 gotTemplate = true;
                 firstFrame = true;
-                if (num_objects>0)
-                    free(*regions);
-                num_objects = 0;
                 delete tpl;
                 tpl = NULL;
                 
@@ -177,18 +160,16 @@ void PARTICLEThread::run()
             {
                 ImageOf<PixelBgr> &img = imageOut.prepare();
                 img.resize(width,height);
-                cv::cvarrToMat(frame).copyTo(toCvMat(img));
+                frame.copyTo(toCvMat(img));
                 imageOut.write();
             }
             if (imageOutBlob.getOutputCount()>0)
             {
                 ImageOf<PixelMono> &imgBlob = imageOutBlob.prepare();
                 imgBlob.resize(width,height);
-                cv::cvarrToMat(frame_blob).copyTo(toCvMat(imgBlob));
+                frame_blob.copyTo(toCvMat(imgBlob));
                 imageOutBlob.write();
             }
-            cvReleaseImage(&frame);
-            cvReleaseImage(&frame_blob);
         }
     } //while
 }
@@ -226,28 +207,23 @@ void PARTICLEThread::initAll()
     init = false;
 }
 /**********************************************************/
-void PARTICLEThread::runAll(IplImage *img)
+void PARTICLEThread::runAll(const cv::Mat& img)
 {
-    img_hsv = bgr2hsv( img );
+    const cv::Mat img_hsv = bgr2hsv(img);
     if (firstFrame)
     {
-        w = img->width;
-        h = img->height;
+        w = img.cols;
+        h = img.rows;
             
-        while( num_objects == 0 )
-        {
-            num_objects = get_regionsImage( img, regions );
-            if( num_objects == 0 )
-                fprintf( stderr, "Problem! seg has issues\n" );
-        }   
-        if (ref_histos!=NULL)
-            free_histos ( ref_histos, num_objects);        
-
-        ref_histos = compute_ref_histos( img_hsv, *regions, num_objects );
+        cv::Rect region = findTemplateRegion(img);
+        free_histos(ref_histos, num_objects);
+        num_objects = 1;
+        ref_histos = compute_ref_histos(img_hsv, &region, num_objects);
         if (particles != NULL)
             free (particles);
 
-        particles= init_distribution( *regions, ref_histos, num_objects, num_particles );
+        particles = init_distribution(&region, ref_histos, num_objects, num_particles);
+        firstFrame = false;
     }
     else
     {
@@ -278,7 +254,7 @@ void PARTICLEThread::runAll(IplImage *img)
     averageMutex.unlock();
 
     //display most likely particle ------------------
-    color = cvScalar(255,0,0);
+    color = cv::Scalar(255,0,0);
     targetMutex.lock();
     targetTemp.clear();
     //if (imageOut.getOutputCount()>0)
@@ -288,8 +264,6 @@ void PARTICLEThread::runAll(IplImage *img)
         display_particleBlob( frame_blob, particles[0], targetTemp );
     targetMutex.unlock();
     trace_template( frame, particles[0] );
-
-    cvReleaseImage(&img_hsv);
 }
 /**********************************************************/
 void PARTICLEThread::setTemplate(ImageOf<PixelRgb> *_tpl)
@@ -314,91 +288,39 @@ float PARTICLEThread::getAverage()
     return tmpAv;
 }
 /**********************************************************/
-int PARTICLEThread::get_regionsImage( IplImage* frame, CvRect** regions ) 
+cv::Rect PARTICLEThread::findTemplateRegion(const cv::Mat& frame)
 {
-    firstFrame = false;
-    params p;
-    CvRect* r;
-    int i; //x1, y1, x2, y2, w, h;
-
-    p.orig_img = cvCloneImage( frame );
-    p.cur_img = NULL;
-    p.n = 0;
-
-    res = cvCreateImage( cvSize( res_width, res_height ), IPL_DEPTH_32F, 1 );
-
-    cvMatchTemplate( frame, temp, res, cv::TM_SQDIFF );
-    cvMinMaxLoc( res, &minval, &maxval, &minloc, &maxloc, 0 );
-
-    cvReleaseImage( &(p.orig_img) );    //what was the purpose of this image?
-    cvReleaseImage( &res );
-    if( p.cur_img )
-        cvReleaseImage( &(p.cur_img) );
-    p.n = 1;
-    // extract regions defined by user; store as an array of rectangles ----------
-    
-    r = (CvRect*) malloc ( p.n * sizeof( CvRect ) );
-
-    for( i = 0; i < p.n; i++ )
-        r[i] = cvRect( minloc.x, minloc.y, tpl_width, tpl_height );
-        
-    *regions = r;
-    
-    return p.n;
+    cv::Mat result;
+    cv::matchTemplate(frame, temp, result, cv::TM_SQDIFF);
+    cv::Point minLocation;
+    cv::minMaxLoc(result, nullptr, nullptr, &minLocation);
+    return cv::Rect(minLocation, cv::Size(tpl_width, tpl_height));
 }
 /**********************************************************/
-PARTICLEThread::histogram** PARTICLEThread::compute_ref_histos( IplImage* frame, CvRect* regions, int n )
+PARTICLEThread::histogram** PARTICLEThread::compute_ref_histos( const cv::Mat& frame, cv::Rect* regions, int n )
 {
     histogram** histos = (histogram**) malloc( n * sizeof( histogram* ) );
-    IplImage* tmp;
-    int i;
-
-    // extract each region from frame and compute its histogram 
-    for( i = 0; i < n; i++ )
+    for (int i = 0; i < n; ++i)
     {
-        cvSetImageROI( frame, regions[i]);
-        tmp = cvCreateImage( cvGetSize(frame), IPL_DEPTH_32F, 3 );
-        cvCopy( frame, tmp, NULL );
-        cvResetImageROI( frame );
-        histos[i] = calc_histogram( &tmp, 1 );
-        normalize_histogram( histos[i] );
-        cvReleaseImage( &tmp );
+        histos[i] = calc_histogram(frame(regions[i]));
+        normalize_histogram(histos[i]);
     }
     return histos;
 }
 /**********************************************************/
-PARTICLEThread::histogram* PARTICLEThread::calc_histogram( IplImage** imgs, int n ) 
+PARTICLEThread::histogram* PARTICLEThread::calc_histogram( const cv::Mat& img )
 {
-    IplImage* img;
-    histogram* histo;
-    IplImage* h, * s, * v;
-    float* hist;
-    int i, r, c, bin;
-    histo = (histogram*) malloc( sizeof(histogram) );
-    histo->n = NH*NS + NV;
-    hist = histo->histo;
-    memset( hist, 0, histo->n * sizeof(float) );
-    for( i = 0; i < n; i++ )
+    histogram* histo = static_cast<histogram*>(malloc(sizeof(histogram)));
+    histo->n = NH * NS + NV;
+    memset(histo->histo, 0, histo->n * sizeof(float));
+    for (int r = 0; r < img.rows; ++r)
     {
-        // extract individual HSV planes from image 
-        img = imgs[i];
-        h = cvCreateImage( cvGetSize(img), IPL_DEPTH_32F, 1 );
-        s = cvCreateImage( cvGetSize(img), IPL_DEPTH_32F, 1 );
-        v = cvCreateImage( cvGetSize(img), IPL_DEPTH_32F, 1 );
-        cvSplit( img, h, s, v, NULL );
-
-        // increment appropriate histogram bin for each pixel 
-        for( r = 0; r < img->height; r++ )
-            for( c = 0; c < img->width; c++ )
-            {
-                bin = histo_bin( pixval32f( h, r, c ),
-                pixval32f( s, r, c ),
-                pixval32f( v, r, c ) );
-                hist[bin] += 1;
-            }
-        cvReleaseImage( &h );
-        cvReleaseImage( &s );
-        cvReleaseImage( &v );
+        const cv::Vec3f* row = img.ptr<cv::Vec3f>(r);
+        for (int c = 0; c < img.cols; ++c)
+        {
+            const cv::Vec3f& hsv = row[c];
+            ++histo->histo[histo_bin(hsv[0], hsv[1], hsv[2])];
+        }
     }
     return histo;
 }
@@ -409,14 +331,6 @@ void PARTICLEThread::free_histos( PARTICLEThread::histogram** histo, int n)
         free (histo[i]);
 
     free(histo);
-}
-/**********************************************************/
-void PARTICLEThread::free_regions( CvRect** regions, int n) 
-{
-    for (int i = 0; i < n; i++)    
-        free (regions[i]);
-
-   free(regions);
 }
 /**********************************************************/
 void PARTICLEThread::normalize_histogram( PARTICLEThread::histogram* histo ) 
@@ -451,7 +365,7 @@ int PARTICLEThread::histo_bin( float h, float s, float v )
     return sd * NH + hd;
 }
 /**********************************************************/
-PARTICLEThread::particle* PARTICLEThread::init_distribution( CvRect* regions, histogram** histos, int n, int p) 
+PARTICLEThread::particle* PARTICLEThread::init_distribution( cv::Rect* regions, histogram** histos, int n, int p)
 {
     particle* particles;
     int np;
@@ -527,23 +441,19 @@ PARTICLEThread::particle PARTICLEThread::transition( const PARTICLEThread::parti
     return pn;
 }
 /**********************************************************/
-float PARTICLEThread::likelihood( IplImage* img, int r, int c, int w, int h, histogram* ref_histo ) 
+float PARTICLEThread::likelihood( const cv::Mat& img, int r, int c, int w, int h, histogram* ref_histo )
 {
-    IplImage* tmp;
-    histogram* histo;
-    float d_sq;
-
-    // extract region around (r,c) and compute and normalize its histogram 
-    cvSetImageROI( img, cvRect( c - w / 2, r - h / 2, w, h ) );
-    tmp = cvCreateImage( cvGetSize(img), IPL_DEPTH_32F, 3 );
-    cvCopy( img, tmp, NULL );
-    cvResetImageROI( img );
-    histo = calc_histogram( &tmp, 1 );
-    cvReleaseImage( &tmp );
+    const cv::Rect region = cv::Rect(c - w / 2, r - h / 2, w, h)
+                            & cv::Rect(0, 0, img.cols, img.rows);
+    if (region.empty())
+    {
+        return 0.0f;
+    }
+    histogram* histo = calc_histogram(img(region));
     normalize_histogram( histo );
 
     // compute likelihood as e^{\lambda D^2(h, h^*)} 
-    d_sq = histo_dist_sq( histo, ref_histo );
+    const float d_sq = histo_dist_sq( histo, ref_histo );
     free( histo );
     return exp( -LAMBDA * d_sq );
 }
@@ -610,7 +520,7 @@ PARTICLEThread::particle* PARTICLEThread::resample( particle* particles, int n )
     return _new_particles;
 }
 /**********************************************************/
-void PARTICLEThread::display_particle( IplImage* img, const PARTICLEThread::particle &p, CvScalar color, Vector& target ) 
+void PARTICLEThread::display_particle( cv::Mat& img, const PARTICLEThread::particle &p, cv::Scalar color, Vector& target )
 {
     int x0, y0, x1, y1;
     x0 = cvRound( p.x - 0.5 * p.s * p.width );
@@ -618,11 +528,11 @@ void PARTICLEThread::display_particle( IplImage* img, const PARTICLEThread::part
     x1 = x0 + cvRound( p.s * p.width );
     y1 = y0 + cvRound( p.s * p.height );
 
-    cvRectangle( img, cvPoint( x0, y0 ), cvPoint( x1, y1 ), color, 1, 8, 0 );
+    cv::rectangle( img, cv::Point( x0, y0 ), cv::Point( x1, y1 ), color, 1, 8, 0 );
     
-    cvCircle (img, cvPoint((x0+x1)/2, (y0+y1)/2), 3, cvScalar(255,0 ,0),1);
-    cvCircle (img, cvPoint( x0, y0), 3, cvScalar(0, 255 ,0),1);
-    cvCircle (img, cvPoint( x1, y1), 3, cvScalar(0, 255 ,0),1);
+    cv::circle (img, cv::Point((x0+x1)/2, (y0+y1)/2), 3, cv::Scalar(255,0 ,0),1);
+    cv::circle (img, cv::Point( x0, y0), 3, cv::Scalar(0, 255 ,0),1);
+    cv::circle (img, cv::Point( x1, y1), 3, cv::Scalar(0, 255 ,0),1);
 
     target.push_back((x0+x1)/2);
     target.push_back((y0+y1)/2);
@@ -632,7 +542,7 @@ void PARTICLEThread::display_particle( IplImage* img, const PARTICLEThread::part
     target.push_back(y1);
 }
 /**********************************************************/
-void PARTICLEThread::display_particleBlob( IplImage* img, const PARTICLEThread::particle &p, Vector& target ) 
+void PARTICLEThread::display_particleBlob( cv::Mat& img, const PARTICLEThread::particle &p, Vector& target )
 {
     int x0, y0, x1, y1;
     x0 = cvRound( p.x - 0.5 * p.s * p.width );
@@ -640,20 +550,10 @@ void PARTICLEThread::display_particleBlob( IplImage* img, const PARTICLEThread::
     x1 = x0 + cvRound( p.s * p.width );
     y1 = y0 + cvRound( p.s * p.height );
 
-    int step       = img->widthStep/sizeof(uchar);
-    uchar* data    = (uchar *)img->imageData;
-    
-    for (int i=0; i<img->height; i++)
-    {
-        for (int j=0; j<img->width; j++)
-        {   
-            data[i*step+j] = 0;
-        }
-    }
-    cvRectangle(img, cvPoint(x0,y0), cvPoint(x1,y1), cvScalar(255,255, 255), cv::FILLED);
+    cv::rectangle(img, cv::Point(x0,y0), cv::Point(x1,y1), cv::Scalar(255,255, 255), cv::FILLED);
 }
 /**********************************************************/
-void PARTICLEThread::trace_template( IplImage* img, const particle &p )
+void PARTICLEThread::trace_template( const cv::Mat& img, const particle &p )
 {
     if (p.w>TEMP_LIST_PARTICLE_THRES_HIGH)
     {
@@ -663,14 +563,12 @@ void PARTICLEThread::trace_template( IplImage* img, const particle &p )
         t.templ=new ImageOf<PixelRgb>;
         t.templ->resize(cvRound(p.s*p.width),cvRound(p.s*p.height));
 
-        cv::Mat imgMat(cv::cvarrToMat(img),cv::Rect(cvRound(p.x-0.5*p.s*p.width),
+        cv::Mat imgMat(img, cv::Rect(cvRound(p.x-0.5*p.s*p.width),
                                                     cvRound(p.y-0.5*p.s*p.height),
                                                     cvRound(p.s*p.width),
                                                     cvRound(p.s*p.height)));
 
         cv::cvtColor(imgMat,toCvMat(*t.templ),cv::COLOR_BGR2RGB);
-
-        cvResetImageROI(img);
 
         tempList.push_front(t);
         if (tempList.size()>TEMP_LIST_SIZE)
@@ -710,20 +608,12 @@ void PARTICLEThread::trace_template( IplImage* img, const particle &p )
     }
 }
 /**********************************************************/
-float PARTICLEThread::pixval32f(IplImage* img, int r, int c) 
+cv::Mat PARTICLEThread::bgr2hsv( const cv::Mat& bgr )
 {
-    return ( (float*)(img->imageData + img->widthStep*r) )[c];
-}
-/**********************************************************/
-IplImage* PARTICLEThread::bgr2hsv( IplImage* bgr ) 
-{
-    IplImage* bgr32f, * hsv;
-
-    bgr32f = cvCreateImage( cvGetSize(bgr), IPL_DEPTH_32F, 3 );
-    hsv = cvCreateImage( cvGetSize(bgr), IPL_DEPTH_32F, 3 );
-    cvConvertScale( bgr, bgr32f, 1.0 / 255.0, 0 );
-    cvCvtColor( bgr32f, hsv, cv::COLOR_BGR2HSV );
-    cvReleaseImage( &bgr32f );
+    cv::Mat bgr32f;
+    bgr.convertTo(bgr32f, CV_32F, 1.0 / 255.0);
+    cv::Mat hsv;
+    cv::cvtColor(bgr32f, hsv, cv::COLOR_BGR2HSV);
     return hsv;
 }
 /**********************************************************/

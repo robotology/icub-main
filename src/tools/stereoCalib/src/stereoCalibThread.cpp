@@ -3,6 +3,7 @@
 #include <utility>
 #include <sstream>
 #include <opencv2/imgproc.hpp>
+#include <opencv2/objdetect.hpp>
 #include <yarp/cv/Cv.h>
 #include <yarp/os/LogStream.h>
 #include "stereoCalibThread.h"
