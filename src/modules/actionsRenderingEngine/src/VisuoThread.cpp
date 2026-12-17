@@ -213,7 +213,7 @@ void VisuoThread::updateLocationsMIL()
         for(int i=0; i<bLocations->get(0).asList()->size(); i++)
         {
             Bottle *b=bLocations->get(0).asList()->get(i).asList();
-            locations[b->get(0).asString()]=cvPoint(b->get(1).asInt32(),b->get(2).asInt32());
+            locations[b->get(0).asString()]=cv::Point(b->get(1).asInt32(),b->get(2).asInt32());
         }
     }
 }
@@ -246,7 +246,7 @@ void VisuoThread::updateMotionCUT()
             Item item;
             item.t=Time::now();
             item.size=bMotion[cam]->get(0).asList()->get(2).asFloat64();
-            item.p=cvPoint(bMotion[cam]->get(0).asList()->get(0).asInt32(),bMotion[cam]->get(0).asList()->get(1).asInt32());
+            item.p=cv::Point(bMotion[cam]->get(0).asList()->get(0).asInt32(),bMotion[cam]->get(0).asList()->get(1).asInt32());
             buffer[cam].push_back(item);
 
             stereo[2*cam]=bMotion[cam]->get(0).asList()->get(0).asFloat64();
